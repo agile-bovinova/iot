@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 
@@ -18,10 +19,10 @@ const char* WIFI_PASSWORD = "TU_PASSWORD";
 // publica al broker, y el backend consume desde ahi.
 // Para Mosquitto local, usar la IP del equipo que corre el broker.
 // ============================================
-const char* MQTT_HOST = "192.168.1.100"; // IP del broker Mosquitto en tu red
-const int   MQTT_PORT = 1883;
-const char* MQTT_USER = "";              // vacio = conexion anonima (broker local)
-const char* MQTT_PASS = "";
+const char* MQTT_HOST = "vacapp-mqtt.eastus.cloudapp.azure.com"; // DNS/IP de la VM Azure con Mosquitto
+const int   MQTT_PORT = 8883;            // 8883 = MQTT sobre TLS
+const char* MQTT_USER = "vacapp";        // usuario MQTT (broker con auth)
+const char* MQTT_PASS = "TU_PASSWORD";
 
 const char* TOPIC_TELEMETRY = "vacapp/telemetry";
 // El backend responde en vacapp/telemetry/response/<deviceId>
@@ -70,7 +71,7 @@ unsigned long stateStartMs = 0;
 Max30102Reader maxReader;
 Mlx90614Reader tempReader;
 
-WiFiClient   wifiClient;
+WiFiClientSecure wifiClient;   // TLS (puerto 8883)
 PubSubClient mqtt(wifiClient);
 
 // ============================================
@@ -187,6 +188,10 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
 // Conecta/reconecta al broker y se suscribe al topic de respuesta.
 void connectMqtt() {
   if (WiFi.status() != WL_CONNECTED) return;
+
+  // TLS: en produccion reemplazar por wifiClient.setCACert(CA_CERT) con el
+  // certificado del broker. setInsecure() acepta self-signed (dev).
+  wifiClient.setInsecure();
 
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(onMqttMessage);

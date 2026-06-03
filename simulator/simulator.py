@@ -87,9 +87,13 @@ def build_payload(args, battery):
 def main():
     parser = argparse.ArgumentParser(description="Simulador de collar IoT VacApp (MQTT)")
     parser.add_argument("--host", default="localhost", help="Host del broker MQTT")
-    parser.add_argument("--port", type=int, default=1883, help="Puerto del broker MQTT")
+    parser.add_argument("--port", type=int, default=1883, help="Puerto del broker MQTT (8883 con TLS)")
     parser.add_argument("--username", default="", help="Usuario MQTT (vacio = anonimo)")
     parser.add_argument("--password", default="", help="Password MQTT")
+    parser.add_argument("--tls", action="store_true", help="Conectar con TLS (broker en 8883)")
+    parser.add_argument("--ca-cert", default="", help="Ruta al certificado CA del broker (TLS)")
+    parser.add_argument("--tls-insecure", action="store_true",
+                        help="No validar el certificado del broker (solo dev / self-signed)")
     parser.add_argument("--device-id", default="esp32-001", help="ID del dispositivo")
     parser.add_argument("--bovine-id", type=int, default=1, help="ID del bovino en VacApp")
     parser.add_argument("--user-id", type=int, default=1, help="ID del ganadero en VacApp")
@@ -102,6 +106,10 @@ def main():
     client = mqtt.Client(userdata={"device_id": args.device_id})
     if args.username:
         client.username_pw_set(args.username, args.password)
+    if args.tls or args.port == 8883:
+        client.tls_set(ca_certs=args.ca_cert or None)
+        if args.tls_insecure:
+            client.tls_insecure_set(True)
     client.on_connect = on_connect
     client.on_message = on_message
 

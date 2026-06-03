@@ -30,7 +30,14 @@ python simulator.py --host 192.168.1.100 --interval 5
 # Forzar un escenario puntual
 python simulator.py --scenario fever
 python simulator.py --scenario critical --count 3
+
+# Broker desplegado en VM Azure con TLS (8883)
+python simulator.py --host vacapp-mqtt.eastus.cloudapp.azure.com --port 8883 \
+  --tls --tls-insecure --username vacapp --password TU_PASS
 ```
+
+> `--tls-insecure` solo con certificado self-signed (demo). Con un certificado
+> de Let's Encrypt, omitilo para que valide la cadena.
 
 ## Escenarios
 
@@ -63,7 +70,10 @@ además en la app móvil / dashboard.
 | Flag | Default | Descripción |
 |------|---------|-------------|
 | `--host` | `localhost` | Host del broker |
-| `--port` | `1883` | Puerto del broker |
+| `--port` | `1883` | Puerto del broker (8883 con TLS) |
+| `--tls` | off | Conectar con TLS (auto si `--port 8883`) |
+| `--tls-insecure` | off | No validar el certificado (self-signed, dev) |
+| `--ca-cert` | — | Ruta al CA del broker (TLS con validación) |
 | `--username` / `--password` | vacío | Credenciales (broker local = anónimo) |
 | `--device-id` | `esp32-001` | ID del dispositivo |
 | `--bovine-id` | `1` | ID del bovino en VacApp |
