@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
-#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+#include <PubSubClient.h>
 #include <ArduinoJson.h>
 
 #include "Max30102Reader.h"
@@ -12,20 +13,35 @@
 const char* WIFI_SSID     = "TU_SSID";
 const char* WIFI_PASSWORD = "TU_PASSWORD";
 
-// URL del backend VacApp (.NET) — reemplazar con el dominio desplegado
-const char* API_URL = "https://tu-backend.azurewebsites.net/api/v1/iot-monitoring/telemetry";
+// ============================================
+// CONFIGURACION DEL BROKER MQTT
+// El collar NO habla directo con el backend (constraint CON2):
+// publica al broker, y el backend consume desde ahi.
+// Para Mosquitto local, usar la IP del equipo que corre el broker.
+// ============================================
+const char* MQTT_HOST = "vacapp-mqtt.eastus.cloudapp.azure.com"; // DNS/IP de la VM Azure con Mosquitto
+const int   MQTT_PORT = 8883;            // 8883 = MQTT sobre TLS
+const char* MQTT_USER = "vacapp";        // usuario MQTT (broker con auth)
+const char* MQTT_PASS = "TU_PASSWORD";
+
+const char* TOPIC_TELEMETRY = "vacapp/telemetry";
+// El backend responde en vacapp/telemetry/response/<deviceId>
+const char* TOPIC_RESPONSE  = "vacapp/telemetry/response/esp32-001";
 
 // ============================================
 // CONFIGURACION DEL DISPOSITIVO
 // ============================================
 const int    BOVINE_ID = 1;           // ID del bovino en la base de datos VacApp
 const int    USER_ID   = 1;           // ID del ganadero propietario en VacApp
-const char*  DEVICE_ID = "esp32-001"; // ID único del dispositivo ESP32
+const char*  DEVICE_ID = "esp32-001"; // ID unico del dispositivo ESP32
 
 // ============================================
 // ACTUADORES
 // ============================================
 const int LED_PIN = 2;
+
+// Pin analogico para medir el nivel de bateria (divisor resistivo).
+const int BATTERY_PIN = 34;
 
 // ============================================
 // TIEMPOS DE LECTURA (en milisegundos)
@@ -50,10 +66,13 @@ AppState appState = STATE_INIT;
 unsigned long stateStartMs = 0;
 
 // ============================================
-// SENSORES
+// SENSORES Y CLIENTE MQTT
 // ============================================
 Max30102Reader maxReader;
 Mlx90614Reader tempReader;
+
+WiFiClientSecure wifiClient;   // TLS (puerto 8883)
+PubSubClient mqtt(wifiClient);
 
 // ============================================
 // ACUMULADORES
@@ -128,72 +147,111 @@ void connectWiFi() {
   }
 }
 
+// Lee el nivel de bateria como porcentaje 0-100.
+// Asume divisor resistivo en BATTERY_PIN (ADC 12 bits, 0-4095).
+int readBatteryLevel() {
+  int raw = analogRead(BATTERY_PIN);
+  int percent = map(raw, 0, 4095, 0, 100);
+  if (percent < 0)   percent = 0;
+  if (percent > 100) percent = 100;
+  return percent;
+}
+
 // ============================================
-// ENVIO AL BACKEND VACAPP
-// Payload: { bovineId, deviceId, temperature, heartRate }
-// Respuesta: { id, alarm, message }
+// CALLBACK MQTT — respuesta del backend
+// El backend publica { id, isAlert, message }; el collar prende el LED.
 // ============================================
-void sendToBackend(float heartRate, double temperature) {
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.println(F("WiFi desconectado. No se pueden enviar datos."));
+void onMqttMessage(char* topic, byte* payload, unsigned int length) {
+  StaticJsonDocument<256> doc;
+  DeserializationError error = deserializeJson(doc, payload, length);
+  if (error) {
+    Serial.print(F("Error parseando respuesta: "));
+    Serial.println(error.c_str());
     return;
   }
 
-  HTTPClient http;
-  http.begin(API_URL);
-  http.addHeader("Content-Type", "application/json");
+  bool isAlert        = doc["isAlert"] | false;
+  const char* message = doc["message"] | "Sin mensaje";
 
-  // Construir JSON con campos del BC IoTMonitoring
-  String json = "{";
-  json += "\"bovineId\":" + String(BOVINE_ID) + ",";
-  json += "\"userId\":" + String(USER_ID) + ",";
-  json += "\"deviceId\":\"" + String(DEVICE_ID) + "\",";
-  json += "\"temperature\":" + String(temperature, 2) + ",";
-  json += "\"heartRate\":" + String(heartRate, 1);
-  json += "}";
+  Serial.print(F("Respuesta backend: "));
+  Serial.println(message);
 
-  Serial.print(F("Enviando telemetria: "));
-  Serial.println(json);
-
-  int httpCode = http.POST(json);
-
-  if (httpCode > 0) {
-    Serial.print(F("HTTP: "));
-    Serial.println(httpCode);
-
-    String response = http.getString();
-    Serial.print(F("Respuesta: "));
-    Serial.println(response);
-
-    // Parsear respuesta del backend VacApp
-    StaticJsonDocument<256> doc;
-    DeserializationError error = deserializeJson(doc, response);
-
-    if (!error) {
-      bool alarm   = doc["alarm"]   | false;
-      const char* message = doc["message"] | "Sin mensaje";
-
-      Serial.println(message);
-
-      // Activar LED si hay alerta de signo vital fuera de rango bovino
-      if (alarm) {
-        digitalWrite(LED_PIN, HIGH);
-        Serial.println(F("⚠ ALERTA: Signo vital fuera del rango normal bovino. LED ENCENDIDO"));
-      } else {
-        digitalWrite(LED_PIN, LOW);
-        Serial.println(F("OK: Signos vitales normales. LED APAGADO"));
-      }
-    } else {
-      Serial.print(F("Error parseando respuesta: "));
-      Serial.println(error.c_str());
-    }
-
+  if (isAlert) {
+    digitalWrite(LED_PIN, HIGH);
+    Serial.println(F("⚠ ALERTA: Signo vital fuera de rango. LED ENCENDIDO"));
   } else {
-    Serial.print(F("Error HTTP: "));
-    Serial.println(http.errorToString(httpCode));
+    digitalWrite(LED_PIN, LOW);
+    Serial.println(F("OK: Signos vitales normales. LED APAGADO"));
+  }
+}
+
+// Conecta/reconecta al broker y se suscribe al topic de respuesta.
+void connectMqtt() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  // TLS: en produccion reemplazar por wifiClient.setCACert(CA_CERT) con el
+  // certificado del broker. setInsecure() acepta self-signed (dev).
+  wifiClient.setInsecure();
+
+  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  mqtt.setCallback(onMqttMessage);
+
+  int retries = 5;
+  while (!mqtt.connected() && retries-- > 0) {
+    Serial.print(F("Conectando a broker MQTT..."));
+    String clientId = String(DEVICE_ID) + "-" + String(random(0xffff), HEX);
+
+    bool ok = (strlen(MQTT_USER) > 0)
+      ? mqtt.connect(clientId.c_str(), MQTT_USER, MQTT_PASS)
+      : mqtt.connect(clientId.c_str());
+
+    if (ok) {
+      Serial.println(F(" conectado!"));
+      mqtt.subscribe(TOPIC_RESPONSE);
+      Serial.print(F("Suscrito a "));
+      Serial.println(TOPIC_RESPONSE);
+    } else {
+      Serial.print(F(" fallo, rc="));
+      Serial.print(mqtt.state());
+      Serial.println(F(" reintentando en 3s"));
+      delay(3000);
+    }
+  }
+}
+
+// ============================================
+// PUBLICACION DE TELEMETRIA AL BROKER MQTT
+// Payload: { deviceId, bovineId, userId, temperature, heartRate, batteryLevel, timestamp }
+// ============================================
+void publishTelemetry(float heartRate, double temperature) {
+  if (!mqtt.connected()) connectMqtt();
+  if (!mqtt.connected()) {
+    Serial.println(F("Sin conexion MQTT. No se pudo publicar."));
+    return;
   }
 
-  http.end();
+  int battery = readBatteryLevel();
+
+  StaticJsonDocument<256> doc;
+  doc["deviceId"]     = DEVICE_ID;
+  doc["bovineId"]     = BOVINE_ID;
+  doc["userId"]       = USER_ID;
+  doc["temperature"]  = round(temperature * 100) / 100.0;
+  doc["heartRate"]    = round(heartRate * 10) / 10.0;
+  doc["batteryLevel"] = battery;
+  doc["timestamp"]    = millis(); // sin RTC: marca relativa; el backend sella la hora real
+
+  char buffer[256];
+  size_t n = serializeJson(doc, buffer);
+
+  Serial.print(F("Publicando telemetria: "));
+  Serial.println(buffer);
+
+  if (mqtt.publish(TOPIC_TELEMETRY, buffer, n)) {
+    Serial.println(F("Telemetria publicada. Esperando respuesta del backend..."));
+  } else {
+    Serial.println(F("Error al publicar telemetria."));
+  }
 }
 
 // ============================================
@@ -206,13 +264,14 @@ void setup() {
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LOW);
 
-  printHeader("VacApp — Monitor de Signos Vitales Bovinos");
+  printHeader("VacApp — Monitor de Signos Vitales Bovinos (MQTT)");
   Serial.println(F("MAX30102 (BPM) + MLX90614 (Temperatura)"));
   Serial.print(F("Bovino ID: "));
   Serial.println(BOVINE_ID);
   Serial.println();
 
   connectWiFi();
+  connectMqtt();
   Serial.println();
 
   Serial.println(F("Inicializando sensores..."));
@@ -227,6 +286,10 @@ void setup() {
 // LOOP — MAQUINA DE ESTADOS
 // ============================================
 void loop() {
+  // Mantener viva la conexion MQTT y procesar mensajes entrantes (respuestas).
+  if (!mqtt.connected()) connectMqtt();
+  mqtt.loop();
+
   switch (appState) {
 
     case STATE_WAIT_MAX_PROMPT:
@@ -330,14 +393,18 @@ void loop() {
         Serial.println(F("Sin datos validos"));
       }
 
+      Serial.print(F("Bateria:        "));
+      Serial.print(readBatteryLevel());
+      Serial.println(F(" %"));
+
       // Rango normal bovino: 38.0–39.5 C / 40–80 BPM
       Serial.println(F("Rango normal bovino: 38.0-39.5 C | 40-80 BPM"));
       Serial.println();
 
       if (vitals.bpmCount > 0 && vitals.tempCount > 0) {
-        sendToBackend(bpmAvg, tempAvg);
+        publishTelemetry(bpmAvg, tempAvg);
       } else {
-        Serial.println(F("Datos insuficientes para enviar."));
+        Serial.println(F("Datos insuficientes para publicar."));
       }
 
       appState = STATE_DONE;
@@ -350,7 +417,7 @@ void loop() {
       if (waitForUserConfirmation()) {
         appState = STATE_WAIT_MAX_PROMPT;
       }
-      delay(10000);
+      delay(10);
       break;
   }
 }
