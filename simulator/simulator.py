@@ -73,10 +73,10 @@ def build_payload(args, battery):
         temp, hr = SCENARIOS[name]()
         print(f"-> Escenario: {name}")
 
+    # No bovineId/userId: the backend resolves them from the Collar registered
+    # for this deviceId. Register a collar with this deviceId in the app first.
     return {
         "deviceId": args.device_id,
-        "bovineId": args.bovine_id,
-        "userId": args.user_id,
         "temperature": temp,
         "heartRate": hr,
         "batteryLevel": battery,
@@ -94,16 +94,20 @@ def main():
     parser.add_argument("--ca-cert", default="", help="Ruta al certificado CA del broker (TLS)")
     parser.add_argument("--tls-insecure", action="store_true",
                         help="No validar el certificado del broker (solo dev / self-signed)")
-    parser.add_argument("--device-id", default="esp32-001", help="ID del dispositivo")
-    parser.add_argument("--bovine-id", type=int, default=1, help="ID del bovino en VacApp")
-    parser.add_argument("--user-id", type=int, default=1, help="ID del ganadero en VacApp")
+    parser.add_argument("--device-id", default="esp32-001",
+                        help="ID del dispositivo (debe tener un Collar registrado en la app)")
     parser.add_argument("--interval", type=float, default=5.0, help="Segundos entre publicaciones")
     parser.add_argument("--count", type=int, default=0, help="Cuantas publicar (0 = infinito)")
     parser.add_argument("--scenario", choices=list(SCENARIOS.keys()),
                         help="Forzar un escenario en cada publicacion")
     args = parser.parse_args()
 
-    client = mqtt.Client(userdata={"device_id": args.device_id})
+    # paho-mqtt 2.x requires an explicit callback API version; VERSION1 keeps the
+    # classic on_connect/on_message signatures used below. Fall back for paho 1.x.
+    try:
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1, userdata={"device_id": args.device_id})
+    except (AttributeError, TypeError):
+        client = mqtt.Client(userdata={"device_id": args.device_id})
     if args.username:
         client.username_pw_set(args.username, args.password)
     if args.tls or args.port == 8883:

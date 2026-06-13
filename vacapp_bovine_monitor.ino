@@ -25,15 +25,18 @@ const char* MQTT_USER = "vacapp";        // usuario MQTT (broker con auth)
 const char* MQTT_PASS = "TU_PASSWORD";
 
 const char* TOPIC_TELEMETRY = "vacapp/telemetry";
-// El backend responde en vacapp/telemetry/response/<deviceId>
-const char* TOPIC_RESPONSE  = "vacapp/telemetry/response/esp32-001";
+// El backend responde en vacapp/telemetry/response/<deviceId>. El topic se arma
+// con DEVICE_ID en connectMqtt() para que siempre matchee el id real del collar.
+const char* TOPIC_RESPONSE_PREFIX = "vacapp/telemetry/response";
 
 // ============================================
 // CONFIGURACION DEL DISPOSITIVO
 // ============================================
-const int    BOVINE_ID = 1;           // ID del bovino en la base de datos VacApp
-const int    USER_ID   = 1;           // ID del ganadero propietario en VacApp
-const char*  DEVICE_ID = "esp32-001"; // ID unico del dispositivo ESP32
+// Unico id que vive en el firmware: identidad de hardware de ESTE collar.
+// Debe COINCIDIR con el deviceId que la app muestra al registrar el collar.
+// El bovino y el ganadero los resuelve el backend desde el Collar registrado;
+// por eso NO van aca (reasignar bovino = en la app, sin reflashear).
+const char*  DEVICE_ID = "esp32-001"; // <-- pegar aca el deviceId que muestra la app
 
 // ============================================
 // ACTUADORES
@@ -207,9 +210,10 @@ void connectMqtt() {
 
     if (ok) {
       Serial.println(F(" conectado!"));
-      mqtt.subscribe(TOPIC_RESPONSE);
+      String respTopic = String(TOPIC_RESPONSE_PREFIX) + "/" + DEVICE_ID;
+      mqtt.subscribe(respTopic.c_str());
       Serial.print(F("Suscrito a "));
-      Serial.println(TOPIC_RESPONSE);
+      Serial.println(respTopic);
     } else {
       Serial.print(F(" fallo, rc="));
       Serial.print(mqtt.state());
@@ -221,7 +225,10 @@ void connectMqtt() {
 
 // ============================================
 // PUBLICACION DE TELEMETRIA AL BROKER MQTT
-// Payload: { deviceId, bovineId, userId, temperature, heartRate, batteryLevel, timestamp }
+// Payload: { deviceId, temperature, heartRate, batteryLevel, timestamp }
+// El collar NO manda bovineId ni userId: el backend los resuelve desde el
+// Collar registrado para este deviceId. Reasignar el collar a otro bovino se
+// hace en la app, sin reflashear el ESP32.
 // ============================================
 void publishTelemetry(float heartRate, double temperature) {
   if (!mqtt.connected()) connectMqtt();
@@ -234,8 +241,6 @@ void publishTelemetry(float heartRate, double temperature) {
 
   StaticJsonDocument<256> doc;
   doc["deviceId"]     = DEVICE_ID;
-  doc["bovineId"]     = BOVINE_ID;
-  doc["userId"]       = USER_ID;
   doc["temperature"]  = round(temperature * 100) / 100.0;
   doc["heartRate"]    = round(heartRate * 10) / 10.0;
   doc["batteryLevel"] = battery;
