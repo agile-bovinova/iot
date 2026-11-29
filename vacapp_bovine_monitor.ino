@@ -8,21 +8,34 @@
 #include "Mlx90614Reader.h"
 
 // ============================================
+// MODO DE CONEXION MQTT
+// 0 = Mosquitto local en Docker (puerto 1883, sin TLS — recomendado para pruebas locales)
+// 1 = Broker en la nube con TLS (puerto 8883, ej. Azure)
+// ============================================
+#define USE_MQTT_TLS 0
+
+// ============================================
 // CONFIGURACION - MODIFICAR SEGUN TU RED
 // ============================================
-const char* WIFI_SSID     = "TU_SSID";
+const char* WIFI_SSID     = "TU_SSID";       // Nota: ESP32 solo soporta WiFi 2.4 GHz
 const char* WIFI_PASSWORD = "TU_PASSWORD";
 
 // ============================================
 // CONFIGURACION DEL BROKER MQTT
 // El collar NO habla directo con el backend (constraint CON2):
 // publica al broker, y el backend consume desde ahi.
-// Para Mosquitto local, usar la IP del equipo que corre el broker.
 // ============================================
-const char* MQTT_HOST = "vacapp-mqtt.eastus.cloudapp.azure.com"; // DNS/IP de la VM Azure con Mosquitto
-const int   MQTT_PORT = 8883;            // 8883 = MQTT sobre TLS
-const char* MQTT_USER = "vacapp";        // usuario MQTT (broker con auth)
+#if USE_MQTT_TLS
+const char* MQTT_HOST = "vacapp-mqtt.eastus.cloudapp.azure.com";
+const int   MQTT_PORT = 8883;
+const char* MQTT_USER = "vacapp";
 const char* MQTT_PASS = "TU_PASSWORD";
+#else
+const char* MQTT_HOST = "192.168.1.100"; // <-- IP local de tu PC donde corre Docker Mosquitto
+const int   MQTT_PORT = 1883;
+const char* MQTT_USER = "";              // vacio para Mosquitto local sin auth
+const char* MQTT_PASS = "";
+#endif
 
 const char* TOPIC_TELEMETRY = "vacapp/telemetry";
 // El backend responde en vacapp/telemetry/response/<deviceId>. El topic se arma
@@ -33,10 +46,10 @@ const char* TOPIC_RESPONSE_PREFIX = "vacapp/telemetry/response";
 // CONFIGURACION DEL DISPOSITIVO
 // ============================================
 // Unico id que vive en el firmware: identidad de hardware de ESTE collar.
-// Debe COINCIDIR con el deviceId que la app muestra al registrar el collar.
+// Debe COINCIDIR con el deviceId que la app muestra al registrar el collar (ej: "COL-004").
 // El bovino y el ganadero los resuelve el backend desde el Collar registrado;
 // por eso NO van aca (reasignar bovino = en la app, sin reflashear).
-const char*  DEVICE_ID = "esp32-001"; // <-- pegar aca el deviceId que muestra la app
+const char*  DEVICE_ID = "COL-004"; // <-- pegar aca el deviceId que muestra la app
 
 // ============================================
 // ACTUADORES
@@ -74,8 +87,14 @@ unsigned long stateStartMs = 0;
 Max30102Reader maxReader;
 Mlx90614Reader tempReader;
 
+#if USE_MQTT_TLS
 WiFiClientSecure wifiClient;   // TLS (puerto 8883)
+#else
+WiFiClient wifiClient;         // TCP plano (puerto 1883 local)
+#endif
 PubSubClient mqtt(wifiClient);
+
+bool donePromptShown = false;
 
 // ============================================
 // ACUMULADORES
@@ -165,7 +184,11 @@ int readBatteryLevel() {
 // El backend publica { id, isAlert, message }; el collar prende el LED.
 // ============================================
 void onMqttMessage(char* topic, byte* payload, unsigned int length) {
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument doc;
+#else
   StaticJsonDocument<256> doc;
+#endif
   DeserializationError error = deserializeJson(doc, payload, length);
   if (error) {
     Serial.print(F("Error parseando respuesta: "));
@@ -194,7 +217,9 @@ void connectMqtt() {
 
   // TLS: en produccion reemplazar por wifiClient.setCACert(CA_CERT) con el
   // certificado del broker. setInsecure() acepta self-signed (dev).
+#if USE_MQTT_TLS
   wifiClient.setInsecure();
+#endif
 
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(onMqttMessage);
@@ -239,12 +264,16 @@ void publishTelemetry(float heartRate, double temperature) {
 
   int battery = readBatteryLevel();
 
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument doc;
+#else
   StaticJsonDocument<256> doc;
+#endif
   doc["deviceId"]     = DEVICE_ID;
   doc["temperature"]  = round(temperature * 100) / 100.0;
   doc["heartRate"]    = round(heartRate * 10) / 10.0;
   doc["batteryLevel"] = battery;
-  doc["timestamp"]    = millis(); // sin RTC: marca relativa; el backend sella la hora real
+  doc["timestamp"]    = String(millis()); // string para compatibilidad con TelemetryMessage.Timestamp (string?) en .NET
 
   char buffer[256];
   size_t n = serializeJson(doc, buffer);
@@ -264,15 +293,16 @@ void publishTelemetry(float heartRate, double temperature) {
 // ============================================
 void setup() {
   Serial.begin(115200);
-  while (!Serial) delay(10);
+  unsigned long serialWaitStart = millis();
+  while (!Serial && (millis() - serialWaitStart < 2000)) delay(10);
 
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LOW);
 
   printHeader("VacApp — Monitor de Signos Vitales Bovinos (MQTT)");
   Serial.println(F("MAX30102 (BPM) + MLX90614 (Temperatura)"));
-  Serial.print(F("Bovino ID: "));
-  Serial.println(BOVINE_ID);
+  Serial.print(F("Dispositivo (DEVICE_ID): "));
+  Serial.println(DEVICE_ID);
   Serial.println();
 
   connectWiFi();
@@ -413,12 +443,16 @@ void loop() {
       }
 
       appState = STATE_DONE;
+      donePromptShown = false;
       break;
     }
 
     case STATE_DONE:
-      printHeader("Medicion Finalizada");
-      Serial.println(F("Escribe 'si' para medir de nuevo."));
+      if (!donePromptShown) {
+        printHeader("Medicion Finalizada");
+        Serial.println(F("Escribe 'si' para medir de nuevo."));
+        donePromptShown = true;
+      }
       if (waitForUserConfirmation()) {
         appState = STATE_WAIT_MAX_PROMPT;
       }
