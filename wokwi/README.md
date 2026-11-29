@@ -37,14 +37,15 @@ Como Wokwi se ejecuta en internet (en la nube), **no puede conectarse a `localho
 
 > **Tip:** Si usás `broker.hivemq.com`, otro usuario podría publicar en el mismo topic público si coincide el nombre. Para evitar cruces, podés cambiar `vacapp/telemetry` por ejemplo a `vacapp-franco/telemetry` tanto en el `.env` como en `sketch.ino`.
 
-### Opción B: Exponer tu Mosquitto local con `ngrok`
+### Opción B: Exponer tu Mosquitto local con túnel TCP (`ssh` Pinggy o `ngrok`)
 1. Dejá tu backend con `MQTT_HOST=localhost`.
 2. Asegurate de tener corriendo Docker Mosquitto (`docker compose -f docker-compose.mqtt.yml up -d`).
-3. En una terminal ejecutá:
+3. En una terminal ejecutá (sin instalar nada, vía SSH):
    ```bash
-   ngrok tcp 1883
+   ssh -T -p 443 -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -R0:127.0.0.1:1883 tcp@free.pinggy.io
    ```
-4. Copiá el host y puerto que te da ngrok (ej. `0.tcp.sa.ngrok.io` y `15432`) y ponelos en `MQTT_HOST` y `MQTT_PORT` dentro de `sketch.ino`.
+   *(O si ya usás ngrok: `ngrok tcp 1883`)*.
+4. Copiá el host y puerto que te imprime (ej. `tcp://xxxxx.run.pinggy-free.link:41477`) y ponelos en `MQTT_HOST` y `MQTT_PORT` dentro de `sketch.ino`.
 
 ---
 
