@@ -7,7 +7,7 @@ class Mlx90614Reader {
 public:
   Mlx90614Reader();
 
-  void begin();
+  bool begin();
   void printOnce();
 
   double readAmbientTemp();

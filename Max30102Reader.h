@@ -7,7 +7,7 @@ class Max30102Reader {
 public:
   Max30102Reader();
 
-  void begin();
+  bool begin();
   void fillInitialBuffers();
   void stepAndComputeAndPrint();
 

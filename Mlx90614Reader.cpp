@@ -3,15 +3,17 @@
 Mlx90614Reader::Mlx90614Reader()
   : mlx() {}
 
-void Mlx90614Reader::begin() {
+bool Mlx90614Reader::begin() {
+  Wire.begin(21, 22);
   Wire.setClock(100000);  // MLX90614 funciona mejor a 100kHz
 
   if (!mlx.begin()) {
-    Serial.println(F("ERROR: MLX90614 no encontrado. Revisa las conexiones."));
-    while (true) delay(1000);
+    Serial.println(F("ERROR: MLX90614 no encontrado. Revisa SDA=21, SCL=22, 3V3 y GND."));
+    return false;
   }
 
   Serial.println(F("MLX90614 inicializado correctamente"));
+  return true;
 }
 
 double Mlx90614Reader::readAmbientTemp() {
@@ -20,9 +22,9 @@ double Mlx90614Reader::readAmbientTemp() {
 
 double Mlx90614Reader::readObjectTemp() {
   double temp = mlx.readObjectTempC();
-  
-  if (temp < 20.0 || temp > 45.0) {
-    return -1.0;  // Temperatura fuera de rango para cuerpo humano
+
+  if (isnan(temp) || temp < 5.0 || temp > 60.0) {
+    return -1.0;
   }
   return temp;
 }

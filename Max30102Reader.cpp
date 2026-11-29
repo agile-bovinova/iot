@@ -20,14 +20,14 @@ Max30102Reader::Max30102Reader()
   for (int i = 0; i < SPO2_SAMPLES; i++) spo2History[i] = 0;
 }
 
-void Max30102Reader::begin() {
+bool Max30102Reader::begin() {
   // I2C para ESP32 - SDA=21, SCL=22
   Wire.begin(21, 22);
   Wire.setClock(400000);  // 400 kHz para mejor respuesta
 
   if (!sensor.begin(Wire, I2C_SPEED_FAST)) {
-    Serial.println(F("ERROR: MAX30102 no encontrado. Revisa el cableado."));
-    while (true) delay(1000);
+    Serial.println(F("ERROR: MAX30102 no encontrado. Revisa SDA=21, SCL=22, 3V3 y GND."));
+    return false;
   }
 
   byte ledBrightness = 60;    // Brillo medio-alto (0-255)
@@ -46,6 +46,7 @@ void Max30102Reader::begin() {
 
   Serial.println(F("MAX30102 inicializado correctamente"));
   Serial.println(F("Configuracion optimizada para deteccion de pulso"));
+  return true;
 }
 
 bool Max30102Reader::collectSample(uint32_t &ir, uint32_t &red) {
