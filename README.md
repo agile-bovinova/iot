@@ -32,13 +32,13 @@ on the response topic, and the LED on pin 2 turns on.
 Edit `vacapp_bovine_monitor.ino` before flashing:
 
 ```cpp
-const char* WIFI_SSID     = "TU_SSID";
+#define USE_MQTT_TLS 0 // 0 = Mosquitto local (1883), 1 = Cloud TLS (8883)
+
+const char* WIFI_SSID     = "TU_SSID";       // ESP32 only supports 2.4 GHz Wi-Fi
 const char* WIFI_PASSWORD = "TU_PASSWORD";
-const char* MQTT_HOST     = "192.168.1.100"; // IP of the Mosquitto broker
+const char* MQTT_HOST     = "192.168.1.100"; // Local IP of the Mosquitto broker
 const int   MQTT_PORT     = 1883;
-const int   BOVINE_ID     = 1;
-const int   USER_ID       = 1;
-const char* DEVICE_ID     = "esp32-001";
+const char* DEVICE_ID     = "COL-004";       // Must match the collar registered in the app
 ```
 
 ## MQTT Topics & Payloads
@@ -46,17 +46,15 @@ const char* DEVICE_ID     = "esp32-001";
 **Telemetry — collar publishes to `vacapp/telemetry`:**
 ```json
 {
-  "deviceId": "esp32-001",
-  "bovineId": 1,
-  "userId": 1,
+  "deviceId": "COL-004",
   "temperature": 38.7,
   "heartRate": 62.0,
   "batteryLevel": 85,
-  "timestamp": 123456
+  "timestamp": "123456"
 }
 ```
 
-**Response — backend publishes to `vacapp/telemetry/response/esp32-001`:**
+**Response — backend publishes to `vacapp/telemetry/response/COL-004`:**
 ```json
 { "id": 5, "isAlert": false, "message": "OK: vital signs within normal range." }
 ```
@@ -72,11 +70,7 @@ before a device goes dark (User Story E01).
 - `PubSubClient` by Nick O'Leary  ← MQTT client
 - `WiFi` (built-in ESP32)
 
-## No hardware? Use the simulator
+## Simulation Options (No Physical Sensors Needed)
 
-This is a **theoretical** project — there is no physical collar. For development and
-the demo, use the Python simulator in [`simulator/`](simulator/), which publishes
-real telemetry to the broker exactly like the ESP32 would. To the broker and backend
-it is indistinguishable from a real device.
-
-See [`simulator/README.md`](simulator/README.md).
+1. **Wokwi (virtual ESP32 circuit in browser):** see [`wokwi/README.md`](wokwi/README.md) for `sketch.ino`, `diagram.json` (potentiometers + alert LED), and Pinggy TCP tunnel instructions.
+2. **Python MQTT simulator (physiological curves):** see [`simulator/README.md`](simulator/README.md).

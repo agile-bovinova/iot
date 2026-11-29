@@ -75,9 +75,7 @@ además en la app móvil / dashboard.
 | `--tls-insecure` | off | No validar el certificado (self-signed, dev) |
 | `--ca-cert` | — | Ruta al CA del broker (TLS con validación) |
 | `--username` / `--password` | vacío | Credenciales (broker local = anónimo) |
-| `--device-id` | `esp32-001` | ID del dispositivo |
-| `--bovine-id` | `1` | ID del bovino en VacApp |
-| `--user-id` | `1` | ID del ganadero en VacApp |
-| `--interval` | `5` | Segundos entre publicaciones |
+| `--device-id` | `COL-001` | ID del collar registrado en VacApp (`COL-001`, `COL-002`, etc.) |
+| `--interval` | `3.0` | Segundos entre publicaciones |
 | `--count` | `0` | Cuántas publicar (0 = infinito) |
-| `--scenario` | — | Forzar escenario fijo |
+| `--scenario` | — | Forzar escenario fijo (`normal`, `fever`, `hypothermia`, `tachycardia`, `critical`) |
