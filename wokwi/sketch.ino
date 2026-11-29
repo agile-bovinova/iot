@@ -31,7 +31,7 @@ const int TEMP_POT_PIN = 34; // Potenciometro 1: Temperatura (36.0 C - 42.0 C)
 const int HR_POT_PIN   = 35; // Potenciometro 2: Ritmo cardiaco (40 - 140 BPM)
 const int LED_PIN      = 2;  // LED rojo de alerta + LED interno de la placa ESP32
 
-const unsigned long PUBLISH_INTERVAL_MS = 3000;
+const unsigned long PUBLISH_INTERVAL_MS = 1000;
 
 WiFiClient wifiClient;
 PubSubClient mqtt(wifiClient);
@@ -64,8 +64,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     return;
   }
 
-  bool isAlert        = doc["isAlert"] | false;
-  const char* message = doc["message"] | "Sin mensaje";
+  bool isAlert        = doc["isAlert"] | (doc["IsAlert"] | false);
+  const char* message = doc["message"] | (doc["Message"] | "Sin mensaje");
 
   Serial.print(F("   <- Respuesta backend: "));
   Serial.print(message);
@@ -84,6 +84,7 @@ void connectMqtt() {
 
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(onMqttMessage);
+  mqtt.setKeepAlive(60); // Evita desconexiones en Wokwi cuando el reloj del navegador corre lento
 
   while (!mqtt.connected()) {
     Serial.print(F("Conectando a broker MQTT ("));

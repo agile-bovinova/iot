@@ -196,8 +196,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     return;
   }
 
-  bool isAlert        = doc["isAlert"] | false;
-  const char* message = doc["message"] | "Sin mensaje";
+  bool isAlert        = doc["isAlert"] | (doc["IsAlert"] | false);
+  const char* message = doc["message"] | (doc["Message"] | "Sin mensaje");
 
   Serial.print(F("Respuesta backend: "));
   Serial.println(message);
@@ -223,6 +223,7 @@ void connectMqtt() {
 
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(onMqttMessage);
+  mqtt.setKeepAlive(60);
 
   int retries = 5;
   while (!mqtt.connected() && retries-- > 0) {
