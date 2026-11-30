@@ -30,8 +30,8 @@ bool Max30102Reader::begin() {
     return false;
   }
 
-  byte ledBrightness = 60;    // Brillo medio-alto (0-255)
-  byte sampleAverage = 4;     // Promedio de 4 muestras
+  byte ledBrightness = 0x3C;  // Brillo medio-alto (60)
+  byte sampleAverage = 4;     // Promedio de 4 muestras -> 25 Hz efectivos para checkForBeat
   byte ledMode       = 2;     // Modo Red + IR
   int  sampleRate    = 100;   // 100 muestras/segundo
   int  pulseWidth    = 411;   // Ancho de pulso máximo para mejor señal
@@ -40,8 +40,8 @@ bool Max30102Reader::begin() {
   sensor.setup(ledBrightness, sampleAverage, ledMode,
                sampleRate, pulseWidth, adcRange);
 
-  sensor.setPulseAmplitudeRed(0x1F);  // Amplitud LED rojo
-  sensor.setPulseAmplitudeIR(0x1F);   // Amplitud LED IR
+  sensor.setPulseAmplitudeRed(0x2F);  // Amplitud LED rojo
+  sensor.setPulseAmplitudeIR(0x3F);   // Amplitud LED IR más fuerte para onda clara
   sensor.setPulseAmplitudeGreen(0);   // LED verde apagado
 
   Serial.println(F("MAX30102 inicializado correctamente"));
@@ -77,56 +77,34 @@ int Max30102Reader::calculateMovingAverage(int* history, int count) {
 
 void Max30102Reader::detectBeat(uint32_t ir, uint32_t red) {
   // Verificar si hay dedo en el sensor
-  fingerDetected = (ir > FINGER_THRESHOLD);
-  
+  fingerDetected = (ir >= FINGER_THRESHOLD);
+
   if (!fingerDetected) {
     heartRateValid = false;
+    lastBeatTime = 0;
+    bpmHistoryCount = 0;
+    bpmHistoryIndex = 0;
     return;
   }
 
-  // Filtro DC para obtener componente AC (la señal pulsátil)
-  float irDC = lowPassFilter((float)ir, irDCPrev, 0.02f);  // Filtro muy lento para DC
-  float irAC = (float)ir - irDC;
-  
-  // Filtro paso bajo para suavizar la señal AC
-  irAC = lowPassFilter(irAC, irACPrev, 0.3f);
-
-  // Detección de cruce por cero (de negativo a positivo) - indica un latido
-  static bool wasNegative = false;
-  static uint32_t lastCrossTime = 0;
-  static int beatsDetected = 0;
-
-  bool isNegative = (irAC < 0);
-  
-  if (wasNegative && !isNegative) {
-    // Cruce de negativo a positivo detectado
+  // Usar el detector oficial de picos de SparkFun (heartRate.h)
+  if (checkForBeat((int32_t)ir)) {
     uint32_t currentTime = millis();
-    uint32_t timeDiff = currentTime - lastCrossTime;
-    
-    // Validar intervalo (corresponde a 40-180 BPM)
-    // 40 BPM = 1500ms entre latidos, 180 BPM = 333ms entre latidos
-    if (timeDiff > 333 && timeDiff < 1500 && lastCrossTime > 0) {
-      int instantBPM = 60000 / timeDiff;
-      
-      // Solo aceptar si está en rango válido
-      if (instantBPM >= MIN_BPM && instantBPM <= MAX_BPM) {
-        // Agregar al historial de promedio móvil
-        bpmHistory[bpmHistoryIndex] = instantBPM;
+    if (lastBeatTime > 0) {
+      uint32_t delta = currentTime - lastBeatTime;
+      float beatsPerMinute = 60.0f / (delta / 1000.0f);
+
+      if (beatsPerMinute >= MIN_BPM && beatsPerMinute <= MAX_BPM) {
+        bpmHistory[bpmHistoryIndex] = (int)round(beatsPerMinute);
         bpmHistoryIndex = (bpmHistoryIndex + 1) % BPM_SAMPLES;
         if (bpmHistoryCount < BPM_SAMPLES) bpmHistoryCount++;
-        
-        // Calcular promedio
+
         avgHeartRate = calculateMovingAverage(bpmHistory, bpmHistoryCount);
-        heartRateValid = (bpmHistoryCount >= 3);  // Necesitamos al menos 3 muestras
-        beatsDetected++;
+        heartRateValid = (bpmHistoryCount >= 2); // Valido tras 2 latidos (~2s)
       }
     }
-    lastCrossTime = currentTime;
+    lastBeatTime = currentTime;
   }
-  
-  wasNegative = isNegative;
-  irACPrev = irAC;
-  irDCPrev = irDC;
 }
 
 void Max30102Reader::calculateSpO2() {
@@ -219,28 +197,34 @@ void Max30102Reader::fillInitialBuffers() {
 }
 
 void Max30102Reader::stepAndComputeAndPrint() {
-  uint32_t ir, red;
-  
-  if (!collectSample(ir, red)) {
-    return;  // No hay nueva muestra disponible
+  uint32_t ir = 0, red = 0;
+  bool gotSample = false;
+
+  sensor.check();
+  while (sensor.available()) {
+    red = sensor.getRed();
+    ir  = sensor.getIR();
+    sensor.nextSample();
+    gotSample = true;
+
+    // Actualizar buffer circular
+    memmove(irBuffer, irBuffer + 1, (BUFFER_SIZE - 1) * sizeof(uint32_t));
+    memmove(redBuffer, redBuffer + 1, (BUFFER_SIZE - 1) * sizeof(uint32_t));
+    irBuffer[BUFFER_SIZE - 1] = ir;
+    redBuffer[BUFFER_SIZE - 1] = red;
+
+    // Detectar latido en cada muestra del FIFO
+    detectBeat(ir, red);
+
+    static int sampleCount = 0;
+    sampleCount++;
+    if (sampleCount >= 50) {
+      calculateSpO2();
+      sampleCount = 0;
+    }
   }
 
-  // Actualizar buffer circular
-  memmove(irBuffer, irBuffer + 1, (BUFFER_SIZE - 1) * sizeof(uint32_t));
-  memmove(redBuffer, redBuffer + 1, (BUFFER_SIZE - 1) * sizeof(uint32_t));
-  irBuffer[BUFFER_SIZE - 1] = ir;
-  redBuffer[BUFFER_SIZE - 1] = red;
-
-  // Detectar latido
-  detectBeat(ir, red);
-  
-  // Calcular SpO2 cada 50 muestras
-  static int sampleCount = 0;
-  sampleCount++;
-  if (sampleCount >= 50) {
-    calculateSpO2();
-    sampleCount = 0;
-  }
+  if (!gotSample) return;
 
   // Imprimir resultados cada 500ms aproximadamente
   static uint32_t lastPrintTime = 0;
